@@ -58,7 +58,7 @@ Most people only discover they have overspent on categories like food, shopping,
 ## Application Architecture
 
 ```text
-Antigravity_company_project/
+new_spendsense_project/
 ├── package.json                 # Root helper scripts (dev, build, seed, test)
 ├── scripts/dev.js               # Cross-platform runner for server + client
 ├── docs/
