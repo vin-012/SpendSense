@@ -1,113 +1,135 @@
-import React, { useEffect, useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Wallet, MailCheck, RefreshCw } from 'lucide-react';
-import { api } from '../api/client';
+import React, { useEffect, useState, useRef } from 'react';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Wallet, MailCheck, RefreshCw, CheckCircle2 } from 'lucide-react';
+import { applyActionCode, sendEmailVerification } from 'firebase/auth';
+import { getFirebaseAuth, getFirebaseErrorMessage } from '../config/firebase';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 
-function formatCountdown(totalSeconds) {
-  const safe = Math.max(0, Number(totalSeconds) || 0);
-  const mins = String(Math.floor(safe / 60)).padStart(2, '0');
-  const secs = String(safe % 60).padStart(2, '0');
-  return `${mins}:${secs}`;
-}
+const RESEND_COOLDOWN_SECONDS = 60;
 
 export default function VerifyEmailPage() {
-  const { verifyOtp } = useAuth();
+  const { completeFirebaseAuth } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
   const location = useLocation();
+  const [searchParams] = useSearchParams();
 
   const routeState = location.state || {};
-  const hasStateEmail = Boolean(routeState.email);
+  const mode = searchParams.get('mode');
+  const oobCode = searchParams.get('oobCode');
 
-  const [email, setEmail] = useState(routeState.email || '');
-  const [otp, setOtp] = useState('');
+  const [email] = useState(routeState.email || '');
+  const [status, setStatus] = useState(
+    mode === 'verifyEmail' && oobCode ? 'verifying_link' : 'awaiting'
+  );
   const [error, setError] = useState('');
   const [infoMessage, setInfoMessage] = useState(
-    hasStateEmail ? 'A 6-digit verification code was sent to your Gmail address.' : ''
+    routeState.sent
+      ? 'We sent a verification link to your Gmail inbox. Click the link to activate your account.'
+      : ''
   );
-  const [verifying, setVerifying] = useState(false);
+  const [checking, setChecking] = useState(false);
   const [resending, setResending] = useState(false);
-  const [expiresLeft, setExpiresLeft] = useState(
-    hasStateEmail ? Number(routeState.expiresInSeconds) || 600 : 0
-  );
-  const [resendCooldown, setResendCooldown] = useState(
-    hasStateEmail ? Number(routeState.resendAfterSeconds) || 60 : 0
-  );
+  const [resendCooldown, setResendCooldown] = useState(routeState.sent ? RESEND_COOLDOWN_SECONDS : 0);
+
+  const linkHandledRef = useRef(false);
 
   useEffect(() => {
-    if (expiresLeft <= 0 && resendCooldown <= 0) return undefined;
+    if (resendCooldown <= 0) return undefined;
     const timer = setInterval(() => {
-      setExpiresLeft((prev) => (prev > 0 ? prev - 1 : 0));
       setResendCooldown((prev) => (prev > 0 ? prev - 1 : 0));
     }, 1000);
     return () => clearInterval(timer);
-  }, [expiresLeft, resendCooldown]);
+  }, [resendCooldown]);
 
-  function handleOtpChange(e) {
-    const digitsOnly = e.target.value.replace(/\D/g, '').slice(0, 6);
-    setOtp(digitsOnly);
-    if (error) setError('');
-  }
+  useEffect(() => {
+    if (mode !== 'verifyEmail' || !oobCode || linkHandledRef.current) return;
+    linkHandledRef.current = true;
 
-  async function handleVerify(e) {
-    e.preventDefault();
-    if (verifying) return;
+    async function handleActionLink() {
+      setStatus('verifying_link');
+      setError('');
+      try {
+        const auth = getFirebaseAuth();
+        await applyActionCode(auth, oobCode);
+        setStatus('verified');
+        setInfoMessage('Your email has been verified! Finishing account setup...');
+
+        if (auth.currentUser) {
+          await auth.currentUser.reload();
+          if (auth.currentUser.emailVerified) {
+            const idToken = await auth.currentUser.getIdToken(true);
+            await completeFirebaseAuth(idToken, {
+              name: auth.currentUser.displayName || routeState.name || undefined,
+            });
+            showToast('Email verified! Welcome to SpendSense.');
+            navigate('/dashboard', { replace: true });
+            return;
+          }
+        }
+        setInfoMessage('Your email is verified! Please sign in to continue.');
+      } catch (err) {
+        setStatus('error');
+        setError(getFirebaseErrorMessage(err));
+      }
+    }
+
+    handleActionLink();
+  }, [mode, oobCode, completeFirebaseAuth, navigate, routeState.name, showToast]);
+
+  async function handleCheckVerified() {
+    if (checking) return;
+    setChecking(true);
     setError('');
-
-    const normalizedEmail = email.trim();
-    if (!normalizedEmail) {
-      setError('Enter the Gmail address you used to register.');
-      return;
-    }
-    if (!/^\d{6}$/.test(otp)) {
-      setError('Enter the 6-digit verification code sent to your Gmail.');
-      return;
-    }
-
-    setVerifying(true);
     try {
-      await verifyOtp({ email: normalizedEmail, otp });
+      const auth = getFirebaseAuth();
+      const currentUser = auth.currentUser;
+      if (!currentUser) {
+        setError('Please click the verification link in your email, then sign in.');
+        return;
+      }
+      await currentUser.reload();
+      if (!currentUser.emailVerified) {
+        setError('Your email is not verified yet. Please click the link sent to your inbox first.');
+        return;
+      }
+      const idToken = await currentUser.getIdToken(true);
+      await completeFirebaseAuth(idToken, {
+        name: currentUser.displayName || routeState.name || undefined,
+      });
       showToast('Email verified! Welcome to SpendSense.');
       navigate('/dashboard', { replace: true });
     } catch (err) {
-      setError(err.message || 'Verification failed. Please check the code and try again.');
+      setError(getFirebaseErrorMessage(err));
     } finally {
-      setVerifying(false);
+      setChecking(false);
     }
   }
 
   async function handleResend() {
     if (resending || resendCooldown > 0) return;
-    setError('');
-
-    const normalizedEmail = email.trim();
-    if (!normalizedEmail) {
-      setError('Enter the Gmail address you used to register.');
-      return;
-    }
-
     setResending(true);
+    setError('');
     try {
-      const res = await api.resendOtp({ email: normalizedEmail });
-      setExpiresLeft(Number(res?.data?.expiresInSeconds) || 600);
-      setResendCooldown(Number(res?.data?.resendAfterSeconds) || 60);
-      setOtp('');
-      setInfoMessage(res?.message || 'A new verification code has been requested.');
-      showToast('Verification code request sent.', 'info');
-    } catch (err) {
-      const retryAfter = Number(err.errors?.[0]?.retryAfterSeconds);
-      if (err.status === 429 && Number.isFinite(retryAfter) && retryAfter > 0) {
-        setResendCooldown(retryAfter);
+      const auth = getFirebaseAuth();
+      const currentUser = auth.currentUser;
+      if (!currentUser) {
+        setError('Session expired. Please register again or sign in to request a new link.');
+        return;
       }
-      setError(err.message || 'Could not resend verification code. Please try again later.');
+      await sendEmailVerification(currentUser, {
+        url: `${window.location.origin}/verify-email`,
+      });
+      setResendCooldown(RESEND_COOLDOWN_SECONDS);
+      setInfoMessage('A new verification link has been sent to your Gmail address.');
+      showToast('Verification link resent.', 'info');
+    } catch (err) {
+      setError(getFirebaseErrorMessage(err));
     } finally {
       setResending(false);
     }
   }
-
-  const codeExpired = hasStateEmail && expiresLeft === 0;
 
   return (
     <div className="auth-page">
@@ -122,14 +144,20 @@ export default function VerifyEmailPage() {
           </div>
         </div>
 
-        <h1 className="auth-title">Verify your email</h1>
+        <h1 className="auth-title">
+          {status === 'verified' ? 'Email verified' : 'Verify your email'}
+        </h1>
         <p className="auth-subtitle">
-          Enter the 6-digit code we sent to finish creating your account.
+          {status === 'verifying_link'
+            ? 'Confirming your verification link with Firebase...'
+            : status === 'verified'
+              ? 'Your Gmail address has been confirmed.'
+              : 'Open the verification link we sent to your inbox to activate your account.'}
         </p>
 
         {infoMessage && (
           <div className="otp-info-banner" role="status">
-            <MailCheck size={16} />
+            {status === 'verified' ? <CheckCircle2 size={16} /> : <MailCheck size={16} />}
             <span>{infoMessage}</span>
           </div>
         )}
@@ -140,78 +168,50 @@ export default function VerifyEmailPage() {
           </div>
         )}
 
-        <form className="form-stack" onSubmit={handleVerify} noValidate>
-          {hasStateEmail ? (
-            <div className="otp-email-pill">
-              <span className="otp-email-label">Sent to</span>
-              <strong>{email}</strong>
-            </div>
-          ) : (
-            <div className="field">
-              <label htmlFor="verify-email">Gmail address</label>
-              <input
-                id="verify-email"
-                type="email"
-                className="input"
-                placeholder="you@gmail.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                autoComplete="email"
-              />
-            </div>
-          )}
-
-          <div className="field">
-            <label htmlFor="verify-otp">Verification code</label>
-            <input
-              id="verify-otp"
-              className="input otp-input"
-              type="text"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              placeholder="000000"
-              maxLength={6}
-              value={otp}
-              onChange={handleOtpChange}
-              autoFocus
-            />
+        {email && (
+          <div className="otp-email-pill" style={{ marginBottom: 14 }}>
+            <span className="otp-email-label">Sent to</span>
+            <strong>{email}</strong>
           </div>
+        )}
 
-          {hasStateEmail && (
-            <div className="otp-meta-row">
-              {codeExpired ? (
-                <span className="otp-expired">Code expired — please resend a new code.</span>
-              ) : (
-                <span className="otp-timer">Code expires in {formatCountdown(expiresLeft)}</span>
-              )}
-            </div>
+        <div className="form-stack">
+          {status !== 'verified' && status !== 'verifying_link' && (
+            <>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={handleCheckVerified}
+                disabled={checking}
+              >
+                {checking ? 'Checking verification...' : "I've verified my email"}
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={handleResend}
+                disabled={resending || resendCooldown > 0}
+              >
+                <RefreshCw size={15} />
+                {resending
+                  ? 'Sending...'
+                  : resendCooldown > 0
+                    ? `Resend link in ${resendCooldown}s`
+                    : 'Resend verification email'}
+              </button>
+            </>
           )}
 
-          <button
-            type="submit"
-            className="btn btn-primary"
-            disabled={verifying || otp.length !== 6}
-          >
-            {verifying ? 'Verifying code...' : 'Verify & continue'}
-          </button>
-
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={handleResend}
-            disabled={resending || resendCooldown > 0}
-          >
-            <RefreshCw size={15} />
-            {resending
-              ? 'Sending...'
-              : resendCooldown > 0
-                ? `Resend code in ${resendCooldown}s`
-                : 'Resend verification code'}
-          </button>
-        </form>
+          {status === 'verified' && (
+            <Link to="/login" className="btn btn-primary" style={{ textAlign: 'center' }}>
+              Continue to Sign in
+            </Link>
+          )}
+        </div>
 
         <p className="auth-switch">
-          Wrong email? <Link to="/register">Register again</Link> ·{' '}
+          Need to start over? <Link to="/register">Register again</Link> ·{' '}
           <Link to="/login">Sign in</Link>
         </p>
       </div>

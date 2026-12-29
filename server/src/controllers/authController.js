@@ -1,4 +1,5 @@
 const bcrypt = require('bcryptjs');
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const env = require('../config/env');
 const User = require('../models/User');
@@ -12,7 +13,8 @@ const {
 } = require('../utils/emailValidation');
 const { generateOtp, hashOtp, verifyOtpHash } = require('../utils/otp');
 const { sendOtpEmail } = require('../utils/emailService');
-const { normalizeCurrencyCode } = require('../constants/currencies');
+const { verifyFirebaseIdToken } = require('../config/firebaseAdmin');
+const { normalizeCurrencyCode, isSupportedCurrency } = require('../constants/currencies');
 
 const GENERIC_RESEND_MESSAGE =
   'If a pending registration exists for this email, a new verification code has been sent.';
@@ -397,4 +399,80 @@ const updateProfile = asyncHandler(async (req, res) => {
   });
 });
 
-module.exports = { register, verifyOtp, resendOtp, login, getMe, updateProfile };
+const firebaseSession = asyncHandler(async (req, res) => {
+  const authHeader = req.headers.authorization;
+  const bearerToken =
+    authHeader && authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const idToken = (req.body?.idToken || bearerToken || '').trim();
+
+  const decoded = await verifyFirebaseIdToken(idToken);
+  if (!decoded || !decoded.uid || !decoded.email) {
+    throw new AppError('Invalid Firebase authentication token.', 401);
+  }
+
+  // Strictly block MongoDB account creation/activation until Firebase confirms email verification.
+  if (decoded.email_verified !== true) {
+    throw new AppError(
+      'Please verify your email address using the link sent to your inbox before continuing.',
+      403
+    );
+  }
+
+  if (isDemoEmail(decoded.email)) {
+    throw new AppError('This email address is reserved and cannot be registered via Firebase.', 403);
+  }
+
+  const canonicalEmail = canonicalizeForLogin(decoded.email);
+
+  let user = await User.findOne({
+    $or: [{ firebaseUid: decoded.uid }, { email: canonicalEmail }],
+  });
+
+  let statusCode = 200;
+  if (user) {
+    if (!user.firebaseUid) {
+      user.firebaseUid = decoded.uid;
+      await user.save();
+    }
+  } else {
+    const requestedName =
+      typeof req.body?.name === 'string' && req.body.name.trim().length >= 2
+        ? req.body.name.trim().slice(0, 80)
+        : typeof decoded.name === 'string' && decoded.name.trim().length >= 2
+          ? decoded.name.trim().slice(0, 80)
+          : canonicalEmail.split('@')[0].slice(0, 80).padEnd(2, '_');
+    const requestedCurrency = normalizeCurrencyCode(req.body?.currency);
+    const safeCurrency = isSupportedCurrency(requestedCurrency) ? requestedCurrency : 'USD';
+    // Populate required password schema field with a random unusable password (hashed by pre-save hook).
+    const unusableRandomPassword = crypto.randomBytes(32).toString('hex');
+
+    user = await User.create({
+      name: requestedName,
+      email: canonicalEmail,
+      password: unusableRandomPassword,
+      currency: safeCurrency,
+      firebaseUid: decoded.uid,
+    });
+    statusCode = 201;
+  }
+
+  const token = signToken(user._id);
+
+  res.status(statusCode).json({
+    success: true,
+    data: {
+      token,
+      user: user.toJSON(),
+    },
+  });
+});
+
+module.exports = {
+  register,
+  verifyOtp,
+  resendOtp,
+  firebaseSession,
+  login,
+  getMe,
+  updateProfile,
+};

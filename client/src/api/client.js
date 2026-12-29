@@ -218,6 +218,7 @@ export const api = {
   register: (data) => request('/auth/register', { method: 'POST', body: data }),
   verifyOtp: (data) => request('/auth/verify-otp', { method: 'POST', body: data }),
   resendOtp: (data) => request('/auth/resend-otp', { method: 'POST', body: data }),
+  firebaseSession: (data) => request('/auth/firebase-session', { method: 'POST', body: data }),
   login: (data) => request('/auth/login', { method: 'POST', body: data }),
   getMe: () => request('/auth/me'),
   updateProfile: (data) => request('/auth/me', { method: 'PATCH', body: data }),

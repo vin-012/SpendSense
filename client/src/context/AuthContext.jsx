@@ -43,14 +43,10 @@ export function AuthProvider({ children }) {
     return res.data.user;
   }, []);
 
-  const register = useCallback(async (payload) => {
-    const res = await api.register(payload);
-    // Do not store a token or set user until OTP verification succeeds.
-    return res.data;
-  }, []);
 
-  const verifyOtp = useCallback(async (payload) => {
-    const res = await api.verifyOtp(payload);
+
+  const completeFirebaseAuth = useCallback(async (idToken, profile = {}) => {
+    const res = await api.firebaseSession({ idToken, ...profile });
     setStoredToken(res.data.token);
     setUser(res.data.user);
     return res.data.user;
@@ -64,7 +60,14 @@ export function AuthProvider({ children }) {
 
   return (
     <AuthContext.Provider
-      value={{ user, loading, login, register, verifyOtp, logout, updateCurrency }}
+      value={{
+        user,
+        loading,
+        login,
+        completeFirebaseAuth,
+        logout,
+        updateCurrency,
+      }}
     >
       {children}
     </AuthContext.Provider>

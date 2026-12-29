@@ -18,6 +18,7 @@ const Transaction = require('../src/models/Transaction');
 const Budget = require('../src/models/Budget');
 const PendingVerification = require('../src/models/PendingVerification');
 const { setEmailClient } = require('../src/utils/emailService');
+const { setFirebaseTokenVerifier } = require('../src/config/firebaseAdmin');
 const authRoutes = require('../src/routes/authRoutes');
 const {
   setFetchImpl,
@@ -1502,5 +1503,88 @@ describe('Stages F5 & F6 Reports, Analytics & Smart Insights API', () => {
     expect(health.body.status).toBe('ok');
     expect(health.body.database).toBe('connected');
     expect(typeof health.body.uptimeSeconds).toBe('number');
+  });
+});
+
+describe('Firebase Email Verification Session API', () => {
+  afterAll(() => {
+    setFirebaseTokenVerifier(null);
+  });
+
+  it('rejects unverified Firebase emails without creating a MongoDB user', async () => {
+    setFirebaseTokenVerifier(async () => ({
+      uid: 'fb-unverified-1',
+      email: 'unverified.user@gmail.com',
+      email_verified: false,
+      name: 'Unverified User',
+    }));
+
+    const res = await request(app).post('/api/auth/firebase-session').send({
+      idToken: 'mock-unverified-token',
+    });
+    expect(res.status).toBe(403);
+    const dbUser = await User.findOne({ email: 'unverifieduser@gmail.com' });
+    expect(dbUser).toBeNull();
+  });
+
+  it('creates a MongoDB user for verified Firebase token, returns app JWT, and reuses existing users', async () => {
+    setFirebaseTokenVerifier(async () => ({
+      uid: 'fb-verified-1',
+      email: 'Verified.User@gmail.com',
+      email_verified: true,
+      name: 'Verified User',
+    }));
+
+    const first = await request(app).post('/api/auth/firebase-session').send({
+      idToken: 'mock-verified-token',
+      name: 'Verified User',
+      currency: 'INR',
+    });
+    expect(first.status).toBe(201);
+    expect(first.body.data.token).toBeTruthy();
+    expect(first.body.data.user.email).toBe('verifieduser@gmail.com');
+    expect(first.body.data.user.currency).toBe('INR');
+    expect(first.body.data.user.password).toBeUndefined();
+
+    // Protected route works with the issued application JWT
+    const meRes = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${first.body.data.token}`);
+    expect(meRes.status).toBe(200);
+    expect(meRes.body.data.user._id).toBe(first.body.data.user._id);
+
+    // Repeat call finds existing MongoDB user instead of duplicating
+    const second = await request(app).post('/api/auth/firebase-session').send({
+      idToken: 'mock-verified-token',
+    });
+    expect(second.status).toBe(200);
+    expect(second.body.data.user._id).toBe(first.body.data.user._id);
+  });
+
+  it('preserves existing MongoDB password user login and links firebaseUid when verified', async () => {
+    const legacyUser = await User.create({
+      name: 'Existing User',
+      email: 'existinguser@gmail.com',
+      password: 'LegacyPassword1',
+      currency: 'USD',
+    });
+
+    const passwordLogin = await request(app).post('/api/auth/login').send({
+      email: 'existinguser@gmail.com',
+      password: 'LegacyPassword1',
+    });
+    expect(passwordLogin.status).toBe(200);
+
+    setFirebaseTokenVerifier(async () => ({
+      uid: 'fb-linked-1',
+      email: 'existing.user@gmail.com',
+      email_verified: true,
+    }));
+
+    const fbRes = await request(app).post('/api/auth/firebase-session').send({
+      idToken: 'mock-linked-token',
+    });
+    expect(fbRes.status).toBe(200);
+    expect(fbRes.body.data.user._id).toBe(String(legacyUser._id));
   });
 });

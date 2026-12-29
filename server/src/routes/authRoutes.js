@@ -5,6 +5,7 @@ const {
   register,
   verifyOtp,
   resendOtp,
+  firebaseSession,
   login,
   getMe,
   updateProfile,
@@ -48,6 +49,12 @@ const loginLimiter = createAuthRateLimiter({
   windowMs: 15 * 60 * 1000,
   max: 30,
   message: 'Too many login attempts. Please try again later.',
+});
+
+const firebaseSessionLimiter = createAuthRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  message: 'Too many Firebase authentication attempts. Please try again later.',
 });
 
 const router = express.Router();
@@ -95,6 +102,29 @@ router.post(
     handleValidation,
   ],
   resendOtp
+);
+
+router.post(
+  '/firebase-session',
+  firebaseSessionLimiter,
+  [
+    body('idToken').optional().isString().withMessage('idToken must be a string'),
+    body('name')
+      .optional()
+      .trim()
+      .isLength({ min: 2, max: 80 })
+      .withMessage('Name must be 2–80 characters'),
+    body('currency')
+      .optional()
+      .isString()
+      .withMessage('Currency must be INR, USD, or EUR')
+      .trim()
+      .toUpperCase()
+      .isIn(SUPPORTED_CURRENCIES)
+      .withMessage('Currency must be INR, USD, or EUR'),
+    handleValidation,
+  ],
+  firebaseSession
 );
 
 router.post(

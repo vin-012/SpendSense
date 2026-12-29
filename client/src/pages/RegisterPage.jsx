@@ -1,13 +1,17 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Wallet } from 'lucide-react';
-import { useAuth } from '../context/AuthContext';
+import {
+  createUserWithEmailAndPassword,
+  updateProfile,
+  sendEmailVerification,
+} from 'firebase/auth';
+import { getFirebaseAuth, getFirebaseErrorMessage } from '../config/firebase';
 import { useToast } from '../context/ToastContext';
 
 const GMAIL_PATTERN = /^[^\s@]+@gmail\.com$/i;
 
 export default function RegisterPage() {
-  const { register } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
 
@@ -42,33 +46,26 @@ export default function RegisterPage() {
 
     setSubmitting(true);
     try {
-      const data = await register({
-        name: form.name.trim(),
-        email: form.email.trim(),
-        password: form.password,
+      const auth = getFirebaseAuth();
+      const email = form.email.trim().toLowerCase();
+      const name = form.name.trim();
+
+      const credential = await createUserWithEmailAndPassword(auth, email, form.password);
+      await updateProfile(credential.user, { displayName: name });
+      await sendEmailVerification(credential.user, {
+        url: `${window.location.origin}/verify-email`,
       });
-      showToast('Verification code sent to your Gmail address.', 'info');
+
+      showToast('Verification link sent to your Gmail address.', 'info');
       navigate('/verify-email', {
         state: {
-          email: data?.email || form.email.trim().toLowerCase(),
-          expiresInSeconds: data?.expiresInSeconds || 600,
-          resendAfterSeconds: data?.resendAfterSeconds || 60,
+          email,
+          name,
+          sent: true,
         },
       });
     } catch (err) {
-      if (err.errors?.length) {
-        const mapped = {};
-        err.errors.forEach((item) => {
-          if (item.field === 'resend') {
-            setApiError(err.message);
-          } else {
-            mapped[item.field] = item.message;
-          }
-        });
-        setErrors(mapped);
-      } else {
-        setApiError(err.message || 'Could not start registration. Please try again.');
-      }
+      setApiError(getFirebaseErrorMessage(err));
     } finally {
       setSubmitting(false);
     }
@@ -89,10 +86,11 @@ export default function RegisterPage() {
 
         <h1 className="auth-title">Create your account</h1>
         <p className="auth-subtitle">
-          Register with a Gmail address to verify your account and start tracking budgets.
+          Register with your Gmail address. We will send a verification link to activate your
+          SpendSense account.
         </p>
 
-        {apiError && <div className="error-banner">{apiError}</div>}
+        {apiError && <div className="error-banner" role="alert">{apiError}</div>}
 
         <form className="form-stack" onSubmit={handleSubmit} noValidate>
           <div className="field">
@@ -137,7 +135,7 @@ export default function RegisterPage() {
           </div>
 
           <button type="submit" className="btn btn-primary" disabled={submitting} style={{ marginTop: 4 }}>
-            {submitting ? 'Sending verification code...' : 'Continue with email verification'}
+            {submitting ? 'Sending verification link...' : 'Create account'}
           </button>
         </form>
 

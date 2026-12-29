@@ -23,6 +23,9 @@ const env = {
   otpTtlMinutes: toPositiveInt(process.env.OTP_TTL_MINUTES, 10),
   otpResendCooldownSeconds: toPositiveInt(process.env.OTP_RESEND_COOLDOWN_SECONDS, 60),
   otpMaxAttempts: toPositiveInt(process.env.OTP_MAX_ATTEMPTS, 5),
+  firebaseProjectId: (process.env.FIREBASE_PROJECT_ID || '').trim(),
+  firebaseClientEmail: (process.env.FIREBASE_CLIENT_EMAIL || '').trim(),
+  firebasePrivateKey: (process.env.FIREBASE_PRIVATE_KEY || '').replace(/\\n/g, '\n'),
 };
 
 if (env.nodeEnv === 'production' && !process.env.JWT_SECRET) {

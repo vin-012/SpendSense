@@ -31,6 +31,13 @@ const userSchema = new mongoose.Schema(
       // Keeps legacy GBP readable on existing records; new writes are restricted to INR/USD/EUR at route validation.
       enum: ALL_KNOWN_CURRENCIES,
     },
+    firebaseUid: {
+      type: String,
+      unique: true,
+      sparse: true,
+      trim: true,
+      default: undefined,
+    },
   },
   {
     timestamps: true,
