@@ -1,4 +1,6 @@
-const admin = require('firebase-admin');
+
+const { initializeApp, getApps, cert } = require('firebase-admin/app');
+const { getAuth } = require('firebase-admin/auth');
 const env = require('./env');
 const AppError = require('../utils/AppError');
 
@@ -6,7 +8,7 @@ let firebaseApp = null;
 let customVerifier = null;
 
 /**
- * Allows automated tests to inject a deterministic token verifier without real credentials.
+ * Allows automated tests to inject a deterministic token verifier.
  */
 function setFirebaseTokenVerifier(fn) {
   customVerifier = fn;
@@ -14,22 +16,30 @@ function setFirebaseTokenVerifier(fn) {
 
 function isFirebaseAdminConfigured() {
   return Boolean(
-    env.firebaseProjectId && env.firebaseClientEmail && env.firebasePrivateKey
+    env.firebaseProjectId &&
+    env.firebaseClientEmail &&
+    env.firebasePrivateKey
   );
 }
 
 function getFirebaseAuth() {
   if (!firebaseApp) {
     if (!isFirebaseAdminConfigured()) {
-      throw new AppError('Firebase authentication is not configured on the server.', 503);
+      throw new AppError(
+        'Firebase authentication is not configured on the server.',
+        503
+      );
     }
 
-    const existing = admin.apps.find((a) => a && a.name === 'spendsense-firebase');
+    const existing = getApps().find(
+      (app) => app.name === 'spendsense-firebase'
+    );
+
     firebaseApp =
       existing ||
-      admin.initializeApp(
+      initializeApp(
         {
-          credential: admin.credential.cert({
+          credential: require('firebase-admin/app').cert({
             projectId: env.firebaseProjectId,
             clientEmail: env.firebaseClientEmail,
             privateKey: env.firebasePrivateKey,
@@ -39,7 +49,7 @@ function getFirebaseAuth() {
       );
   }
 
-  return admin.auth(firebaseApp);
+  return getAuth(firebaseApp);
 }
 
 /**
@@ -55,11 +65,16 @@ async function verifyFirebaseIdToken(idToken) {
   }
 
   const auth = getFirebaseAuth();
+
   try {
     return await auth.verifyIdToken(idToken.trim());
   } catch (err) {
     if (err instanceof AppError) throw err;
-    throw new AppError('Invalid or expired Firebase authentication token.', 401);
+
+    throw new AppError(
+      'Invalid or expired Firebase authentication token.',
+      401
+    );
   }
 }
 
