@@ -1,13 +1,14 @@
+
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Wallet, Clock, AlertCircle } from 'lucide-react';
+import { signInWithEmailAndPassword } from 'firebase/auth';
+import { getFirebaseAuth, getFirebaseErrorMessage } from '../config/firebase';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { waitForServerReady } from '../api/client';
-import { classifyLoginError } from '../utils/loginError';
 
 export default function LoginPage() {
-  const { login } = useAuth();
+  const { completeFirebaseAuth } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
 
@@ -19,6 +20,7 @@ export default function LoginPage() {
 
   async function attemptLogin() {
     if (submitting) return;
+
     setErrorState(null);
     setStatusMessage('');
 
@@ -33,20 +35,43 @@ export default function LoginPage() {
     }
 
     setSubmitting(true);
+
     try {
-      // Bounded health-check wake-up before submitting the single login POST (never auto-retries login).
-      await waitForServerReady({
-        onStatus: (msg) => setStatusMessage(msg),
-        maxAttempts: 3,
-        attemptTimeoutMs: 7000,
-        delayMs: 1500,
+      setStatusMessage('Signing in with Firebase...');
+
+      const credential = await signInWithEmailAndPassword(
+        getFirebaseAuth(),
+        email.trim(),
+        password
+      );
+
+      const currentUser = credential.user;
+
+      if (!currentUser.emailVerified) {
+        navigate('/verify-email', {
+          replace: true,
+          state: { email: currentUser.email },
+        });
+        return;
+      }
+
+      setStatusMessage('Connecting to SpendSense...');
+
+      const idToken = await currentUser.getIdToken(true);
+
+      await completeFirebaseAuth(idToken, {
+        name: currentUser.displayName || undefined,
       });
-      setStatusMessage('Signing in...');
-      await login({ email: email.trim(), password });
+
       showToast('Welcome back to SpendSense!');
-      navigate('/dashboard');
+      navigate('/dashboard', { replace: true });
     } catch (err) {
-      setErrorState(classifyLoginError(err));
+      setErrorState({
+        kind: 'auth',
+        title: 'Sign-in failed',
+        message: getFirebaseErrorMessage(err),
+        showRetry: false,
+      });
     } finally {
       setStatusMessage('');
       setSubmitting(false);
@@ -58,8 +83,6 @@ export default function LoginPage() {
     attemptLogin();
   }
 
-  const isWaitingBanner = errorState?.kind === 'network' || errorState?.kind === 'timeout';
-
   return (
     <div className="auth-page">
       <div className="auth-card">
@@ -69,12 +92,16 @@ export default function LoginPage() {
           </div>
           <div>
             <div className="brand-name">SpendSense</div>
-            <div className="brand-sub">Personal Finance &amp; Budget Tracker</div>
+            <div className="brand-sub">
+              Personal Finance &amp; Budget Tracker
+            </div>
           </div>
         </div>
 
         <h1 className="auth-title">Sign in</h1>
-        <p className="auth-subtitle">Track cashflow, monitor budgets, and stay on target.</p>
+        <p className="auth-subtitle">
+          Track cashflow, monitor budgets, and stay on target.
+        </p>
 
         {submitting && statusMessage && (
           <div className="otp-info-banner" role="status">
@@ -84,35 +111,19 @@ export default function LoginPage() {
         )}
 
         {errorState && (
-          <div
-            className={isWaitingBanner ? 'login-wait-banner' : 'error-banner'}
-            role="alert"
-            style={
-              isWaitingBanner
-                ? undefined
-                : { alignItems: errorState.showRetry ? 'flex-start' : 'center' }
-            }
-          >
+          <div className="error-banner" role="alert">
             <div className="login-banner-body">
               <div className="login-banner-head">
-                {isWaitingBanner ? <Clock size={17} /> : <AlertCircle size={17} />}
+                <AlertCircle size={17} />
                 <div className="login-banner-text">
                   {errorState.title && (
-                    <div className="login-banner-title">{errorState.title}</div>
+                    <div className="login-banner-title">
+                      {errorState.title}
+                    </div>
                   )}
                   <div>{errorState.message}</div>
                 </div>
               </div>
-              {errorState.showRetry && (
-                <button
-                  type="button"
-                  className="btn btn-secondary login-retry-btn"
-                  onClick={attemptLogin}
-                  disabled={submitting}
-                >
-                  Try Again
-                </button>
-              )}
             </div>
           </div>
         )}
@@ -144,7 +155,12 @@ export default function LoginPage() {
             />
           </div>
 
-          <button type="submit" className="btn btn-primary" disabled={submitting} style={{ marginTop: 4 }}>
+          <button
+            type="submit"
+            className="btn btn-primary"
+            disabled={submitting}
+            style={{ marginTop: 4 }}
+          >
             {submitting ? statusMessage || 'Signing in...' : 'Sign in'}
           </button>
         </form>
