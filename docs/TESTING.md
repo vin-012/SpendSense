@@ -36,7 +36,7 @@ The backend uses **Vitest**, **Supertest**, and **mongodb-memory-server**, so ev
 1. **Auth Flow**
    - Register a new user with weak password → verify inline validation error.
    - Register a valid user → verify redirect to `/dashboard` and session survives page refresh.
-   - Sign out and sign in with seeded demo credentials (`demo@spendsense.app` / `DemoPassword1`).
+   - Sign out and sign back in with your registered or locally seeded account.
 2. **Dashboard Flow**
    - Confirm KPI cards match seeded income, expenses, and net savings for current month.
    - Switch months with the Month Picker → verify charts, alerts, and recent list update.

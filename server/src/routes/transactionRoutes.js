@@ -11,6 +11,7 @@ const {
 const { protect } = require('../middleware/auth');
 const { handleValidation } = require('../middleware/validate');
 const { ALL_CATEGORIES, PAYMENT_METHODS, TRANSACTION_TYPES } = require('../constants/categories');
+const { SUPPORTED_CURRENCIES } = require('../constants/currencies');
 
 const router = express.Router();
 
@@ -31,6 +32,14 @@ const filterValidators = [
     .isIn(['date', 'amount', 'title', 'createdAt'])
     .withMessage('Invalid sortBy field'),
   query('sortOrder').optional().isIn(['asc', 'desc']).withMessage('sortOrder must be asc or desc'),
+  query('displayCurrency')
+    .optional()
+    .isString()
+    .withMessage('displayCurrency must be INR, USD, or EUR')
+    .trim()
+    .toUpperCase()
+    .isIn(SUPPORTED_CURRENCIES)
+    .withMessage('displayCurrency must be INR, USD, or EUR'),
   handleValidation,
 ];
 
@@ -50,6 +59,16 @@ router.post(
     body('amount')
       .isFloat({ gt: 0, max: 100000000 })
       .withMessage('Amount must be a number greater than 0'),
+    body('currency')
+      .exists({ checkFalsy: true })
+      .withMessage('Currency is required')
+      .bail()
+      .isString()
+      .withMessage('Currency must be INR, USD, or EUR')
+      .trim()
+      .toUpperCase()
+      .isIn(SUPPORTED_CURRENCIES)
+      .withMessage('Currency must be INR, USD, or EUR'),
     body('type').isIn(TRANSACTION_TYPES).withMessage('Type must be income or expense'),
     body('category').isIn(ALL_CATEGORIES).withMessage('Please select a valid category'),
     body('date').optional().isISO8601().withMessage('Date must be a valid ISO date'),
@@ -73,6 +92,14 @@ router.put(
       .optional()
       .isFloat({ gt: 0, max: 100000000 })
       .withMessage('Amount must be a number greater than 0'),
+    body('currency')
+      .optional()
+      .isString()
+      .withMessage('Currency must be INR, USD, or EUR')
+      .trim()
+      .toUpperCase()
+      .isIn(SUPPORTED_CURRENCIES)
+      .withMessage('Currency must be INR, USD, or EUR'),
     body('type').optional().isIn(TRANSACTION_TYPES).withMessage('Type must be income or expense'),
     body('category').optional().isIn(ALL_CATEGORIES).withMessage('Please select a valid category'),
     body('date').optional().isISO8601().withMessage('Date must be a valid ISO date'),

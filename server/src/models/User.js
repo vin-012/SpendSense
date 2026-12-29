@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
+const { ALL_KNOWN_CURRENCIES } = require('../constants/currencies');
 
 const userSchema = new mongoose.Schema(
   {
@@ -27,7 +28,8 @@ const userSchema = new mongoose.Schema(
     currency: {
       type: String,
       default: 'USD',
-      enum: ['USD', 'INR', 'EUR', 'GBP'],
+      // Keeps legacy GBP readable on existing records; new writes are restricted to INR/USD/EUR at route validation.
+      enum: ALL_KNOWN_CURRENCIES,
     },
   },
   {

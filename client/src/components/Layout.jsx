@@ -4,23 +4,33 @@ import {
   LayoutDashboard,
   ArrowLeftRight,
   Target,
+  BarChart3,
+  Lightbulb,
   Wallet,
   LogOut,
   Menu,
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useCurrency } from '../context/CurrencyContext';
 import { useToast } from '../context/ToastContext';
-import { CURRENCIES } from '../constants/categories';
+import {
+  SUPPORTED_CURRENCIES,
+  isLegacyCurrency,
+  getCurrencySymbol,
+} from '../constants/currencies';
 
 const NAV_ITEMS = [
   { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/transactions', label: 'Transactions', icon: ArrowLeftRight },
   { to: '/budgets', label: 'Budgets', icon: Target },
+  { to: '/reports', label: 'Reports', icon: BarChart3 },
+  { to: '/insights', label: 'Insights', icon: Lightbulb },
 ];
 
 export default function Layout() {
-  const { user, logout, updateCurrency } = useAuth();
+  const { user, logout } = useAuth();
+  const { displayCurrency, hasLegacyCurrency, changeDisplayCurrency } = useCurrency();
   const { showToast } = useToast();
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
@@ -32,9 +42,11 @@ export default function Layout() {
     .slice(0, 2);
 
   async function handleCurrencyChange(e) {
+    const nextCurrency = e.target.value;
+    if (isLegacyCurrency(nextCurrency)) return;
     try {
-      await updateCurrency(e.target.value);
-      showToast(`Display currency switched to ${e.target.value}`, 'info');
+      await changeDisplayCurrency(nextCurrency);
+      showToast(`Display currency switched to ${nextCurrency}`, 'info');
     } catch (err) {
       showToast(err.message || 'Could not update currency', 'error');
     }
@@ -79,11 +91,16 @@ export default function Layout() {
           <div className="currency-control">
             <span>Currency</span>
             <select
-              value={user?.currency || 'USD'}
+              value={displayCurrency}
               onChange={handleCurrencyChange}
               aria-label="Preferred currency"
             >
-              {CURRENCIES.map((c) => (
+              {hasLegacyCurrency && (
+                <option value={displayCurrency} disabled>
+                  {displayCurrency} ({getCurrencySymbol(displayCurrency)}) — Legacy
+                </option>
+              )}
+              {SUPPORTED_CURRENCIES.map((c) => (
                 <option key={c.code} value={c.code}>
                   {c.label}
                 </option>

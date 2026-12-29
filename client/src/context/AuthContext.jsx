@@ -45,6 +45,12 @@ export function AuthProvider({ children }) {
 
   const register = useCallback(async (payload) => {
     const res = await api.register(payload);
+    // Do not store a token or set user until OTP verification succeeds.
+    return res.data;
+  }, []);
+
+  const verifyOtp = useCallback(async (payload) => {
+    const res = await api.verifyOtp(payload);
     setStoredToken(res.data.token);
     setUser(res.data.user);
     return res.data.user;
@@ -57,7 +63,9 @@ export function AuthProvider({ children }) {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout, updateCurrency }}>
+    <AuthContext.Provider
+      value={{ user, loading, login, register, verifyOtp, logout, updateCurrency }}
+    >
       {children}
     </AuthContext.Provider>
   );

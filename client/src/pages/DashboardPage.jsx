@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import {
   TrendingUp,
@@ -22,19 +22,29 @@ import {
   Cell,
 } from 'recharts';
 import { api } from '../api/client';
-import { useAuth } from '../context/AuthContext';
+import { useCurrency } from '../context/CurrencyContext';
 import { useToast } from '../context/ToastContext';
-import { formatCurrency, formatDate, getCurrentMonth } from '../utils/format';
+import {
+  BUDGET_DURATION_LABELS,
+  formatBudgetRangeLabel,
+  formatCurrency,
+  formatCompactCurrency,
+  formatDate,
+  getCurrentMonth,
+} from '../utils/format';
+import { computeDashboardViewModel } from '../utils/currencyConversion';
 import { getCategoryColor } from '../constants/categories';
 import StatCard from '../components/StatCard';
 import MonthPicker from '../components/MonthPicker';
+import ExchangeRateTicker from '../components/ExchangeRateTicker';
+import AmountDisplay from '../components/AmountDisplay';
+import ConversionNotice from '../components/ConversionNotice';
 import TransactionModal from '../components/TransactionModal';
 import { LoadingSpinner, EmptyState, ErrorBanner } from '../components/Feedback';
 
 export default function DashboardPage() {
-  const { user } = useAuth();
+  const { displayCurrency, hasLegacyCurrency, rateState, ratesLoading, refreshRates } = useCurrency();
   const { showToast } = useToast();
-  const currency = user?.currency || 'USD';
 
   const [month, setMonth] = useState(getCurrentMonth());
   const [data, setData] = useState(null);
@@ -70,24 +80,33 @@ export default function DashboardPage() {
   async function handleAddTransaction(payload) {
     await api.createTransaction(payload);
     showToast('Transaction added successfully.');
-    loadDashboard(); // manual retry - no signal needed
+    loadDashboard();
   }
 
-  const summary = data?.summary || {
+  const view = useMemo(
+    () => (data ? computeDashboardViewModel(data, displayCurrency, rateState) : null),
+    [data, displayCurrency, rateState]
+  );
+
+  const summary = view?.summary || {
     totalIncome: 0,
     totalExpenses: 0,
     netSavings: 0,
     savingsRate: 0,
     transactionCount: 0,
     budgetAlertCount: 0,
+    conversionUnavailable: false,
   };
 
   return (
     <div>
-      <div className="page-header">
-        <div>
-          <h1 className="page-title">Dashboard</h1>
-          <p className="page-subtitle">Monthly cashflow, category breakdown, and budget alerts.</p>
+      <div className="page-header dashboard-header">
+        <div className="dashboard-heading-group">
+          <div>
+            <h1 className="page-title">Dashboard</h1>
+            <p className="page-subtitle">Monthly cashflow, category breakdown, and budget alerts.</p>
+          </div>
+          <ExchangeRateTicker />
         </div>
         <div className="header-actions">
           <MonthPicker month={month} onChange={setMonth} />
@@ -100,6 +119,19 @@ export default function DashboardPage() {
 
       <ErrorBanner message={error} onRetry={loadDashboard} />
 
+      {view && (
+        <ConversionNotice
+          hasLegacyDisplay={hasLegacyCurrency}
+          conversionUnavailable={view.conversionUnavailable}
+          usedStaleRates={view.usedStaleRates}
+          rateState={rateState}
+          ratesLoading={ratesLoading}
+          onRetryRates={refreshRates}
+          legacyTransactionCount={view.legacySummary.transactionCount}
+          legacyBudgetCount={view.legacySummary.budgetCount}
+        />
+      )}
+
       {loading && !data ? (
         <div className="card">
           <LoadingSpinner label="Analyzing your monthly finances..." />
@@ -109,29 +141,55 @@ export default function DashboardPage() {
           <div className="stats-grid">
             <StatCard
               label="Total Income"
-              value={formatCurrency(summary.totalIncome, currency)}
-              meta="Earnings recorded this month"
+              value={
+                summary.totalIncome === null
+                  ? 'Unavailable'
+                  : formatCurrency(summary.totalIncome, displayCurrency)
+              }
+              meta={
+                summary.totalIncome === null
+                  ? 'Exchange rates required'
+                  : 'Earnings recorded this month'
+              }
               icon={TrendingUp}
               tone="income"
             />
             <StatCard
               label="Total Expenses"
-              value={formatCurrency(summary.totalExpenses, currency)}
+              value={
+                summary.totalExpenses === null
+                  ? 'Unavailable'
+                  : formatCurrency(summary.totalExpenses, displayCurrency)
+              }
               meta={`${summary.transactionCount} total transactions`}
               icon={TrendingDown}
               tone="expense"
             />
             <StatCard
               label="Net Savings"
-              value={formatCurrency(summary.netSavings, currency)}
-              meta={`${summary.savingsRate}% savings rate`}
+              value={
+                summary.netSavings === null
+                  ? 'Unavailable'
+                  : formatCurrency(summary.netSavings, displayCurrency)
+              }
+              meta={
+                summary.savingsRate === null
+                  ? 'Conversion unavailable'
+                  : `${summary.savingsRate}% savings rate`
+              }
               icon={PiggyBank}
               tone="primary"
             />
             <StatCard
               label="Budget Alerts"
               value={summary.budgetAlertCount}
-              meta={summary.budgetAlertCount > 0 ? 'Categories at or above 80%' : 'All budgets on track'}
+              meta={
+                view?.unavailableBudgetAlertsCount > 0
+                  ? `${view.unavailableBudgetAlertsCount} alert(s) unavailable`
+                  : summary.budgetAlertCount > 0
+                    ? 'Categories at or above 80%'
+                    : 'All budgets on track'
+              }
               icon={AlertTriangle}
               tone="warning"
             />
@@ -142,60 +200,100 @@ export default function DashboardPage() {
               <div className="card-header">
                 <div>
                   <h2 className="card-title">6-Month Cashflow Trend</h2>
-                  <p className="card-subtitle">Income compared against expenses</p>
+                  <p className="card-subtitle">Income compared against expenses ({displayCurrency})</p>
                 </div>
               </div>
-              <div className="chart-box">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={data?.monthlyTrend || []} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                    <XAxis dataKey="label" tick={{ fill: '#64748b', fontSize: 12 }} axisLine={false} tickLine={false} />
-                    <YAxis tick={{ fill: '#64748b', fontSize: 12 }} axisLine={false} tickLine={false} />
-                    <Tooltip
-                      formatter={(val) => formatCurrency(val, currency)}
-                      contentStyle={{
-                        borderRadius: 10,
-                        border: '1px solid #e2e8f0',
-                        boxShadow: '0 8px 24px rgba(15,23,42,0.08)',
-                      }}
-                    />
-                    <Bar dataKey="income" name="Income" fill="#10b981" radius={[5, 5, 0, 0]} />
-                    <Bar dataKey="expense" name="Expenses" fill="#f43f5e" radius={[5, 5, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
+              {view?.trendUnavailable ? (
+                <EmptyState
+                  icon={AlertTriangle}
+                  title="Chart conversion unavailable"
+                  description="Exchange rates are needed to combine multi-currency cashflow without mixing currencies."
+                  action={
+                    !hasLegacyCurrency && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        onClick={refreshRates}
+                        disabled={ratesLoading}
+                      >
+                        Retry rates
+                      </button>
+                    )
+                  }
+                />
+              ) : (
+                <div className="chart-box">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={view?.monthlyTrend || []}
+                      margin={{ top: 8, right: 8, left: 4, bottom: 0 }}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                      <XAxis
+                        dataKey="label"
+                        tick={{ fill: '#64748b', fontSize: 12 }}
+                        axisLine={false}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        tick={{ fill: '#64748b', fontSize: 12 }}
+                        axisLine={false}
+                        tickLine={false}
+                        tickFormatter={(val) => formatCompactCurrency(val, displayCurrency)}
+                        width={62}
+                      />
+                      <Tooltip
+                        formatter={(val) => formatCurrency(val, displayCurrency)}
+                        contentStyle={{
+                          borderRadius: 10,
+                          border: '1px solid #e2e8f0',
+                          boxShadow: '0 8px 24px rgba(15,23,42,0.08)',
+                        }}
+                      />
+                      <Bar dataKey="income" name="Income" fill="#10b981" radius={[5, 5, 0, 0]} />
+                      <Bar dataKey="expense" name="Expenses" fill="#f43f5e" radius={[5, 5, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
             </div>
 
             <div className="card">
               <div className="card-header">
                 <div>
                   <h2 className="card-title">Expense Breakdown</h2>
-                  <p className="card-subtitle">Spending share by category</p>
+                  <p className="card-subtitle">Spending share by category ({displayCurrency})</p>
                 </div>
               </div>
-              {data?.categoryBreakdown?.length ? (
+              {view?.categoryUnavailable ? (
+                <EmptyState
+                  icon={AlertTriangle}
+                  title="Breakdown unavailable"
+                  description="Exchange rates are required to convert expenses across currencies."
+                />
+              ) : view?.categoryBreakdown?.length ? (
                 <>
                   <div style={{ width: '100%', height: 180 }}>
                     <ResponsiveContainer width="100%" height="100%">
                       <PieChart>
                         <Pie
-                          data={data.categoryBreakdown}
+                          data={view.categoryBreakdown}
                           dataKey="amount"
                           nameKey="category"
                           innerRadius={52}
                           outerRadius={80}
                           paddingAngle={2}
                         >
-                          {data.categoryBreakdown.map((entry) => (
+                          {view.categoryBreakdown.map((entry) => (
                             <Cell key={entry.category} fill={getCategoryColor(entry.category)} />
                           ))}
                         </Pie>
-                        <Tooltip formatter={(val) => formatCurrency(val, currency)} />
+                        <Tooltip formatter={(val) => formatCurrency(val, displayCurrency)} />
                       </PieChart>
                     </ResponsiveContainer>
                   </div>
                   <div className="legend-list">
-                    {data.categoryBreakdown.slice(0, 5).map((item) => (
+                    {view.categoryBreakdown.slice(0, 5).map((item) => (
                       <div className="legend-item" key={item.category}>
                         <div className="legend-left">
                           <span
@@ -205,7 +303,7 @@ export default function DashboardPage() {
                           <span>{item.category}</span>
                         </div>
                         <span style={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>
-                          {formatCurrency(item.amount, currency)} ({item.share}%)
+                          {formatCurrency(item.amount, displayCurrency)} ({item.share}%)
                         </span>
                       </div>
                     ))}
@@ -215,7 +313,7 @@ export default function DashboardPage() {
                 <EmptyState
                   icon={Receipt}
                   title="No expenses yet"
-                  description="Add an expense for this month to see your category breakdown."
+                  description="Add an expense with a currency for this month to see your category breakdown."
                 />
               )}
             </div>
@@ -266,8 +364,13 @@ export default function DashboardPage() {
                             style={{ textAlign: 'right' }}
                             className={`amount-cell ${tx.type === 'income' ? 'amount-income' : 'amount-expense'}`}
                           >
-                            {tx.type === 'income' ? '+' : '-'}
-                            {formatCurrency(tx.amount, currency)}
+                            <AmountDisplay
+                              amount={tx.amount}
+                              currency={tx.currency}
+                              displayCurrency={displayCurrency}
+                              rateState={rateState}
+                              prefix={tx.type === 'income' ? '+' : '-'}
+                            />
                           </td>
                         </tr>
                       ))}
@@ -292,48 +395,73 @@ export default function DashboardPage() {
               <div className="card-header">
                 <div>
                   <h2 className="card-title">Budget Alerts</h2>
-                  <p className="card-subtitle">Categories nearing or over monthly limits</p>
+                  <p className="card-subtitle">Active budgets nearing or over their full-period limits</p>
                 </div>
                 <Link to="/budgets" className="btn btn-ghost" style={{ color: 'var(--primary)' }}>
                   Manage <ArrowRight size={15} />
                 </Link>
               </div>
-              {data?.budgetAlerts?.length ? (
+              {view?.budgetAlerts?.length ? (
                 <div className="alert-list">
-                  {data.budgetAlerts.map((alert) => (
-                    <div className="alert-row" key={alert._id}>
-                      <div className="alert-row-top">
-                        <strong>{alert.category}</strong>
-                        <span className={`badge badge-${alert.status}`}>
-                          {alert.status === 'exceeded' ? 'Exceeded' : 'Warning'} · {alert.percentage}%
-                        </span>
-                      </div>
-                      <div className="progress-track">
+                  {view.budgetAlerts.map((alert) => {
+                    const alertCurrency = alert.displayCurrency || displayCurrency;
+                    return (
+                      <div className="alert-row" key={alert._id}>
+                        <div className="alert-row-top">
+                          <strong>{alert.category}</strong>
+                          <span className={`badge badge-${alert.status}`}>
+                            {alert.status === 'exceeded' ? 'Exceeded' : 'Warning'} · {alert.percentage}%
+                          </span>
+                        </div>
+                        {alert.startDate && alert.endDate && (
+                          <div className="budget-period-meta" style={{ marginBottom: 6 }}>
+                            <span>{formatBudgetRangeLabel(alert.startDate, alert.endDate)}</span>
+                            <span className="budget-period-pill">
+                              {BUDGET_DURATION_LABELS[alert.durationType] || 'Custom'}
+                              {alert.isLegacyMonthly ? ' · Legacy' : ''}
+                            </span>
+                          </div>
+                        )}
+                        <div className="progress-track">
+                          <div
+                            className={`progress-fill ${alert.status}`}
+                            style={{ width: `${Math.min(alert.percentage, 100)}%` }}
+                          />
+                        </div>
                         <div
-                          className={`progress-fill ${alert.status}`}
-                          style={{ width: `${Math.min(alert.percentage, 100)}%` }}
-                        />
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            fontSize: 12,
+                            color: 'var(--text-muted)',
+                            marginTop: 6,
+                          }}
+                        >
+                          <span>Spent {formatCurrency(alert.spent, alertCurrency)}</span>
+                          <span>Limit {formatCurrency(alert.limitAmount, alertCurrency)}</span>
+                        </div>
+                        {alert.currency && alert.currency !== alertCurrency && (
+                          <div className="amount-orig" style={{ textAlign: 'right' }}>
+                            orig. limit {formatCurrency(alert.originalLimitAmount, alert.currency)}
+                          </div>
+                        )}
                       </div>
-                      <div
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          fontSize: 12,
-                          color: 'var(--text-muted)',
-                          marginTop: 6,
-                        }}
-                      >
-                        <span>Spent {formatCurrency(alert.spent, currency)}</span>
-                        <span>Limit {formatCurrency(alert.limitAmount, currency)}</span>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               ) : (
                 <EmptyState
                   icon={AlertTriangle}
-                  title="No budget alerts"
-                  description="You're safely below 80% on all tracked categories for this month."
+                  title={
+                    view?.unavailableBudgetAlertsCount > 0
+                      ? 'Budget alerts unavailable'
+                      : 'No budget alerts'
+                  }
+                  description={
+                    view?.unavailableBudgetAlertsCount > 0
+                      ? 'Exchange rates are required to evaluate mixed-currency budgets accurately.'
+                      : "You're safely below 80% on all tracked categories for this month."
+                  }
                 />
               )}
             </div>

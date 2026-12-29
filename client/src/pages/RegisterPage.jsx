@@ -3,7 +3,8 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Wallet } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { CURRENCIES } from '../constants/categories';
+
+const GMAIL_PATTERN = /^[^\s@]+@gmail\.com$/i;
 
 export default function RegisterPage() {
   const { register } = useAuth();
@@ -14,7 +15,6 @@ export default function RegisterPage() {
     name: '',
     email: '',
     password: '',
-    currency: 'USD',
   });
   const [errors, setErrors] = useState({});
   const [apiError, setApiError] = useState('');
@@ -22,9 +22,10 @@ export default function RegisterPage() {
 
   function validate() {
     const next = {};
+    const trimmedEmail = form.email.trim();
     if (form.name.trim().length < 2) next.name = 'Name must be at least 2 characters.';
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
-      next.email = 'Enter a valid email address.';
+    if (!GMAIL_PATTERN.test(trimmedEmail)) {
+      next.email = 'Please enter a valid @gmail.com address.';
     }
     if (form.password.length < 8 || !/\d/.test(form.password)) {
       next.password = 'Use at least 8 characters including a number.';
@@ -35,28 +36,38 @@ export default function RegisterPage() {
 
   async function handleSubmit(e) {
     e.preventDefault();
+    if (submitting) return;
     setApiError('');
     if (!validate()) return;
 
     setSubmitting(true);
     try {
-      await register({
+      const data = await register({
         name: form.name.trim(),
         email: form.email.trim(),
         password: form.password,
-        currency: form.currency,
       });
-      showToast('Account created! Welcome to SpendSense.');
-      navigate('/dashboard');
+      showToast('Verification code sent to your Gmail address.', 'info');
+      navigate('/verify-email', {
+        state: {
+          email: data?.email || form.email.trim().toLowerCase(),
+          expiresInSeconds: data?.expiresInSeconds || 600,
+          resendAfterSeconds: data?.resendAfterSeconds || 60,
+        },
+      });
     } catch (err) {
       if (err.errors?.length) {
         const mapped = {};
         err.errors.forEach((item) => {
-          mapped[item.field] = item.message;
+          if (item.field === 'resend') {
+            setApiError(err.message);
+          } else {
+            mapped[item.field] = item.message;
+          }
         });
         setErrors(mapped);
       } else {
-        setApiError(err.message || 'Could not create account.');
+        setApiError(err.message || 'Could not start registration. Please try again.');
       }
     } finally {
       setSubmitting(false);
@@ -77,7 +88,9 @@ export default function RegisterPage() {
         </div>
 
         <h1 className="auth-title">Create your account</h1>
-        <p className="auth-subtitle">Start tracking income, expenses, and monthly budgets.</p>
+        <p className="auth-subtitle">
+          Register with a Gmail address to verify your account and start tracking budgets.
+        </p>
 
         {apiError && <div className="error-banner">{apiError}</div>}
 
@@ -90,19 +103,21 @@ export default function RegisterPage() {
               placeholder="Alex Morgan"
               value={form.name}
               onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
+              autoComplete="name"
             />
             {errors.name && <div className="field-error">{errors.name}</div>}
           </div>
 
           <div className="field">
-            <label htmlFor="reg-email">Email address</label>
+            <label htmlFor="reg-email">Gmail address</label>
             <input
               id="reg-email"
               type="email"
               className="input"
-              placeholder="you@example.com"
+              placeholder="you@gmail.com"
               value={form.email}
               onChange={(e) => setForm((p) => ({ ...p, email: e.target.value }))}
+              autoComplete="email"
             />
             {errors.email && <div className="field-error">{errors.email}</div>}
           </div>
@@ -116,28 +131,13 @@ export default function RegisterPage() {
               placeholder="Minimum 8 chars, include a number"
               value={form.password}
               onChange={(e) => setForm((p) => ({ ...p, password: e.target.value }))}
+              autoComplete="new-password"
             />
             {errors.password && <div className="field-error">{errors.password}</div>}
           </div>
 
-          <div className="field">
-            <label htmlFor="reg-currency">Preferred currency</label>
-            <select
-              id="reg-currency"
-              className="select"
-              value={form.currency}
-              onChange={(e) => setForm((p) => ({ ...p, currency: e.target.value }))}
-            >
-              {CURRENCIES.map((c) => (
-                <option key={c.code} value={c.code}>
-                  {c.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
           <button type="submit" className="btn btn-primary" disabled={submitting} style={{ marginTop: 4 }}>
-            {submitting ? 'Creating account...' : 'Create account'}
+            {submitting ? 'Sending verification code...' : 'Continue with email verification'}
           </button>
         </form>
 

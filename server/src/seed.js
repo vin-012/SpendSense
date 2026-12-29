@@ -4,9 +4,7 @@ const User = require('./models/User');
 const Transaction = require('./models/Transaction');
 const Budget = require('./models/Budget');
 const { getCurrentMonth } = require('./utils/date');
-
-const DEMO_EMAIL = 'demo@spendsense.app';
-const DEMO_PASSWORD = 'DemoPassword1';
+const { isDemoEmail } = require('./utils/demo');
 
 function buildMonthDate(monthsAgo, day) {
   const now = new Date();
@@ -75,6 +73,7 @@ function getSampleTransactions(userId) {
     user: userId,
     title: entry.title,
     amount: entry.amount,
+    currency: 'USD',
     type: entry.type,
     category: entry.category,
     date: buildMonthDate(entry.monthsAgo, entry.day),
@@ -84,20 +83,31 @@ function getSampleTransactions(userId) {
 }
 
 async function seed() {
+  const demoEmail = env.demoEmail;
+  const demoPassword = env.demoPassword;
+
+  if (!demoEmail || !demoPassword) {
+    console.error(
+      '[seed] Missing DEMO_EMAIL or DEMO_PASSWORD environment variables. Aborting seed.'
+    );
+    process.exitCode = 1;
+    return;
+  }
+
   try {
     await connectDB(env.mongoUri);
 
-    let user = await User.findOne({ email: DEMO_EMAIL });
+    let user = await User.findOne({ email: demoEmail });
     if (!user) {
       user = await User.create({
         name: 'Alex Morgan',
-        email: DEMO_EMAIL,
-        password: DEMO_PASSWORD,
+        email: demoEmail,
+        password: demoPassword,
         currency: 'USD',
       });
-      console.log(`[seed] Created demo user: ${DEMO_EMAIL}`);
-    } else {
-      console.log(`[seed] Demo user already exists: ${DEMO_EMAIL} (refreshing sample data)`);
+      console.log(`[seed] Created demo user: ${demoEmail}`);
+    } else if (isDemoEmail(user.email)) {
+      console.log(`[seed] Demo user already exists: ${demoEmail} (preserving existing password and refreshing sample data)`);
     }
 
     await Promise.all([
@@ -110,17 +120,16 @@ async function seed() {
 
     const currentMonth = getCurrentMonth();
     const budgets = [
-      { user: user._id, category: 'Food', month: currentMonth, limitAmount: 500 }, // warning (~91%)
-      { user: user._id, category: 'Housing', month: currentMonth, limitAmount: 1500 }, // on track (~96% -> warning!)
-      { user: user._id, category: 'Entertainment', month: currentMonth, limitAmount: 180 }, // exceeded (~122%)
-      { user: user._id, category: 'Transport', month: currentMonth, limitAmount: 250 }, // on track (~68%)
-      { user: user._id, category: 'Shopping', month: currentMonth, limitAmount: 200 }, // on track (~65%)
-      { user: user._id, category: 'Utilities', month: currentMonth, limitAmount: 180 }, // on track (~77%)
+      { user: user._id, category: 'Food', month: currentMonth, limitAmount: 500, currency: 'USD' }, // warning (~91%)
+      { user: user._id, category: 'Housing', month: currentMonth, limitAmount: 1500, currency: 'USD' }, // on track (~96% -> warning!)
+      { user: user._id, category: 'Entertainment', month: currentMonth, limitAmount: 180, currency: 'USD' }, // exceeded (~122%)
+      { user: user._id, category: 'Transport', month: currentMonth, limitAmount: 250, currency: 'USD' }, // on track (~68%)
+      { user: user._id, category: 'Shopping', month: currentMonth, limitAmount: 200, currency: 'USD' }, // on track (~65%)
+      { user: user._id, category: 'Utilities', month: currentMonth, limitAmount: 180, currency: 'USD' }, // on track (~77%)
     ];
     await Budget.insertMany(budgets);
 
-    console.log(`[seed] Inserted ${transactions.length} transactions and ${budgets.length} budgets.`);
-    console.log(`[seed] Demo login -> Email: ${DEMO_EMAIL} | Password: ${DEMO_PASSWORD}`);
+    console.log(`[seed] Inserted ${transactions.length} transactions and ${budgets.length} budgets for ${demoEmail}.`);
   } catch (err) {
     console.error('[seed] Failed:', err.message);
     process.exitCode = 1;

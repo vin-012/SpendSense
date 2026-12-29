@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import {
   Plus,
   Search,
@@ -10,19 +10,21 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import { api } from '../api/client';
-import { useAuth } from '../context/AuthContext';
+import { useCurrency } from '../context/CurrencyContext';
 import { useToast } from '../context/ToastContext';
 import { ALL_CATEGORIES, getCategoryColor } from '../constants/categories';
-import { formatCurrency, formatDate, getCurrentMonth } from '../utils/format';
+import { isSupportedCurrency } from '../constants/currencies';
+import { formatDate, getCurrentMonth } from '../utils/format';
 import MonthPicker from '../components/MonthPicker';
+import AmountDisplay from '../components/AmountDisplay';
+import ConversionNotice from '../components/ConversionNotice';
 import TransactionModal from '../components/TransactionModal';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { LoadingSpinner, EmptyState, ErrorBanner } from '../components/Feedback';
 
 export default function TransactionsPage() {
-  const { user } = useAuth();
+  const { displayCurrency, hasLegacyCurrency, rateState, ratesLoading, refreshRates } = useCurrency();
   const { showToast } = useToast();
-  const currency = user?.currency || 'USD';
 
   const [month, setMonth] = useState(getCurrentMonth());
   const [searchInput, setSearchInput] = useState('');
@@ -35,6 +37,7 @@ export default function TransactionsPage() {
 
   const [items, setItems] = useState([]);
   const [pagination, setPagination] = useState({ page: 1, limit: 12, total: 0, totalPages: 1 });
+  const [meta, setMeta] = useState({ sortMode: 'default', legacyCount: 0 });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [exporting, setExporting] = useState(false);
@@ -53,6 +56,10 @@ export default function TransactionsPage() {
     return () => clearTimeout(timer);
   }, [searchInput]);
 
+  // Refetch when displayCurrency changes only while sorting by amount (so server-side pagination stays accurate).
+  const sortCurrencyParam =
+    sortBy === 'amount' && isSupportedCurrency(displayCurrency) ? displayCurrency : '';
+
   const loadTransactions = useCallback(async () => {
     setLoading(true);
     setError('');
@@ -64,21 +71,33 @@ export default function TransactionsPage() {
         category,
         sortBy,
         sortOrder,
+        displayCurrency: sortCurrencyParam || undefined,
         page,
         limit: 12,
       });
       setItems(res.data.items);
       setPagination(res.data.pagination);
+      setMeta(res.data.meta || { sortMode: 'default', legacyCount: 0 });
     } catch (err) {
       setError(err.message || 'Failed to load transactions.');
     } finally {
       setLoading(false);
     }
-  }, [month, search, type, category, sortBy, sortOrder, page]);
+  }, [month, search, type, category, sortBy, sortOrder, sortCurrencyParam, page]);
 
   useEffect(() => {
     loadTransactions();
   }, [loadTransactions]);
+
+  const conversionSummary = useMemo(() => {
+    const hasCrossCurrency = items.some(
+      (tx) => tx.currency && isSupportedCurrency(tx.currency) && tx.currency !== displayCurrency
+    );
+    return {
+      unavailable: hasCrossCurrency && !hasLegacyCurrency && !rateState?.available,
+      stale: hasCrossCurrency && !hasLegacyCurrency && Boolean(rateState?.available && rateState?.isStale),
+    };
+  }, [items, displayCurrency, hasLegacyCurrency, rateState]);
 
   function openAddModal() {
     setEditingTx(null);
@@ -123,7 +142,11 @@ export default function TransactionsPage() {
   async function handleExportCsv() {
     setExporting(true);
     try {
-      const blob = await api.exportTransactionsCsv({ month, search, type, category });
+      const exportParams = { month, search, type, category };
+      if (isSupportedCurrency(displayCurrency)) {
+        exportParams.displayCurrency = displayCurrency;
+      }
+      const blob = await api.exportTransactionsCsv(exportParams);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -149,6 +172,11 @@ export default function TransactionsPage() {
     setSortOrder('desc');
     setPage(1);
   }
+
+  const sortFallbackMessage =
+    sortBy === 'amount' && meta.sortMode === 'raw_fallback'
+      ? 'Amount sorting fell back to raw stored values because exchange rates are unavailable across mixed currencies. Legacy records appear last.'
+      : '';
 
   return (
     <div>
@@ -182,6 +210,18 @@ export default function TransactionsPage() {
       </div>
 
       <ErrorBanner message={error} onRetry={loadTransactions} />
+
+      <ConversionNotice
+        hasLegacyDisplay={hasLegacyCurrency}
+        conversionUnavailable={conversionSummary.unavailable}
+        usedStaleRates={conversionSummary.stale}
+        rateState={rateState}
+        ratesLoading={ratesLoading}
+        onRetryRates={refreshRates}
+        legacyTransactionCount={meta.legacyCount || 0}
+        legacyLabel="shown without currency conversion"
+        extraMessage={sortFallbackMessage}
+      />
 
       <div className="card">
         <div className="filter-bar">
@@ -300,8 +340,13 @@ export default function TransactionsPage() {
                         style={{ textAlign: 'right' }}
                         className={`amount-cell ${tx.type === 'income' ? 'amount-income' : 'amount-expense'}`}
                       >
-                        {tx.type === 'income' ? '+' : '-'}
-                        {formatCurrency(tx.amount, currency)}
+                        <AmountDisplay
+                          amount={tx.amount}
+                          currency={tx.currency}
+                          displayCurrency={displayCurrency}
+                          rateState={rateState}
+                          prefix={tx.type === 'income' ? '+' : '-'}
+                        />
                       </td>
                       <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                         <button

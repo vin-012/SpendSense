@@ -33,9 +33,16 @@ Most people only discover they have overspent on categories like food, shopping,
   - Full CRUD (add, edit, delete with confirmation dialog).
   - Debounced live search (title, category, notes), type/category/month filters, sorting (newest/oldest/highest/lowest), and server-side pagination.
   - Safe CSV export (`GET /api/transactions/export`) with formula-injection protection.
-- **Monthly Budgets (`/budgets`)**
-  - Create, update (upsert per user + category + month), and delete monthly category limits.
-  - Real-time actual spending computed via MongoDB `$aggregate`, showing remaining amount, utilization percentage, and visual status bars.
+- **Monthly & Flexible Budgets (`/budgets`)**
+  - Create, edit, and delete budgets across 7 duration options (`1 day`, `1 week`, `10 days`, `1 month`, `2 months`, `1 year`, `custom`).
+  - Multiple and overlapping budgets per category are allowed; exact duplicate date ranges are rejected (`409`).
+  - View budgets overlapping the selected month or switch to **All budgets**.
+- **Reports & Analytics (`/reports`)**
+  - Monthly, quarterly, yearly, and custom date-range reports with previous-period comparisons, savings trends, category analysis, and CSV export.
+- **Smart Financial Insights (`/insights`)**
+  - Rule-based spending observations, unusual spending detection, budget utilisation/overspending warnings, pace projections, and saving suggestions with explanations.
+- **Multi-Currency Support (F1/F2)**
+  - Supports `INR`, `USD`, and `EUR` with daily USD-based FX reference rates (Frankfurter + open.er-api fallback), legacy `GBP` / null-currency compatibility, and never fabricates exchange rates.
 - **Validation, Security & Error Handling**
   - Dual-layer validation (client-side form checks + server-side `express-validator` + Mongoose schema validation).
   - Centralized Express error middleware handling `CastError` (400), duplicate keys `11000` (409), `ValidationError` (400), malformed JSON (400), JWT failures (401), and unknown routes (404).
@@ -150,9 +157,7 @@ CLIENT_URL=http://localhost:5173
 ```bash
 npm run seed
 ```
-This creates an idempotent demo account with 6 months of realistic transactions and current-month budgets:
-- **Email:** `demo@spendsense.app`
-- **Password:** `DemoPassword1`
+This creates an idempotent local seed account with 6 months of realistic transactions and current-month budgets. Check `server/src/seed.js` for the local seed script details (credentials are not listed in public documentation).
 
 ---
 
@@ -184,7 +189,8 @@ npm test
 ```
 
 See [docs/TESTING.md](docs/TESTING.md) for the full test matrix, manual workflow verification steps, and documented known limitations.  
-See [docs/API.md](docs/API.md) for endpoint payloads and response formats.
+See [docs/API.md](docs/API.md) for endpoint payloads and response formats.  
+See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for Render deployment troubleshooting and the safe Budget index migration procedure.
 
 ---
 

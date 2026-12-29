@@ -1,3 +1,5 @@
+import { SUPPORTED_CURRENCIES } from './currencies';
+
 export const EXPENSE_CATEGORIES = [
   'Food',
   'Transport',
@@ -16,12 +18,8 @@ export const ALL_CATEGORIES = Array.from(new Set([...EXPENSE_CATEGORIES, ...INCO
 
 export const PAYMENT_METHODS = ['Card', 'Cash', 'Bank Transfer', 'UPI', 'Other'];
 
-export const CURRENCIES = [
-  { code: 'USD', label: 'USD ($)' },
-  { code: 'INR', label: 'INR (₹)' },
-  { code: 'EUR', label: 'EUR (€)' },
-  { code: 'GBP', label: 'GBP (£)' },
-];
+// Keep export aligned with Stage F1 supported currencies (GBP is legacy-only and excluded from new selections).
+export const CURRENCIES = SUPPORTED_CURRENCIES.map(({ code, label }) => ({ code, label }));
 
 export const CATEGORY_COLORS = {
   Food: '#f97316',

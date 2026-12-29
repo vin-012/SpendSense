@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const { ALL_CATEGORIES, PAYMENT_METHODS, TRANSACTION_TYPES } = require('../constants/categories');
+const { ALL_KNOWN_CURRENCIES } = require('../constants/currencies');
 
 const transactionSchema = new mongoose.Schema(
   {
@@ -21,6 +22,16 @@ const transactionSchema = new mongoose.Schema(
       required: [true, 'Amount is required'],
       min: [0.01, 'Amount must be greater than 0'],
       max: [100000000, 'Amount exceeds the maximum allowed value'],
+    },
+    currency: {
+      type: String,
+      uppercase: true,
+      // Explicitly NO default so legacy documents without currency are never silently assumed to be USD.
+      enum: {
+        values: ALL_KNOWN_CURRENCIES,
+        message: 'Invalid currency code',
+      },
+      default: undefined,
     },
     type: {
       type: String,
@@ -59,6 +70,7 @@ const transactionSchema = new mongoose.Schema(
     timestamps: true,
     toJSON: {
       transform(_doc, ret) {
+        ret.currency = ret.currency || null;
         delete ret.__v;
         return ret;
       },
