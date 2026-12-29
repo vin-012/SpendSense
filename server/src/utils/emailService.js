@@ -15,6 +15,35 @@ function escapeHtml(text) {
     .replace(/'/g, '&#39;');
 }
 
+function sanitizeErrorMessage(rawMessage) {
+  const cleaned = String(rawMessage || '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[redacted-email]')
+    .replace(/\bre_[A-Za-z0-9_-]{8,}\b/g, '[redacted-key]')
+    .replace(/\bBearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [redacted]')
+    .trim();
+  return cleaned.length > 240 ? `${cleaned.slice(0, 240)}...` : cleaned;
+}
+
+function logResendFailure(phase, errorLike) {
+  const name = errorLike?.name ? String(errorLike.name) : 'UnknownError';
+  const statusCode =
+    errorLike?.statusCode ?? errorLike?.status ?? errorLike?.code ?? null;
+  const message = sanitizeErrorMessage(errorLike?.message || '');
+  console.error('[emailService] Resend failure', {
+    phase,
+    name,
+    statusCode,
+    message,
+  });
+}
+
+function createEmailGatewayError() {
+  const err = new AppError('Unable to send verification email. Please try again later.', 502);
+  err._alreadyLogged = true;
+  return err;
+}
+
 /**
  * Allows tests to inject a mock Resend client without altering production behavior.
  */
@@ -87,7 +116,8 @@ async function sendOtpEmail({ to, name, otp, expiresInMinutes = env.otpTtlMinute
     });
 
     if (result?.error) {
-      throw new AppError('Unable to send verification email. Please try again later.', 502);
+      logResendFailure('api_error', result.error);
+      throw createEmailGatewayError();
     }
 
     return result?.data || { sent: true };
@@ -95,7 +125,8 @@ async function sendOtpEmail({ to, name, otp, expiresInMinutes = env.otpTtlMinute
     if (err instanceof AppError) {
       throw err;
     }
-    throw new AppError('Unable to send verification email. Please try again later.', 502);
+    logResendFailure('sdk_exception', err);
+    throw createEmailGatewayError();
   }
 }
 
